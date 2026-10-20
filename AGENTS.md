@@ -81,3 +81,9 @@ All detailed rules are in `.agent/rules/`:
 | [e2e.md](.agent/rules/e2e.md) | `frontend/tests/**/*.ts` | E2E testing rules |
 | [docs.md](.agent/rules/docs.md) | `docs/**/*.md` | Documentation rules |
 | [workflows/add-channel.md](.agent/rules/workflows/add-channel.md) | Manual | Workflow for adding a new channel |
+
+## Troubleshooting References
+
+- If Gemini reports an empty MCP result while Codex records text, read
+  [Gemini MCP tool-result conversion](docs/solutions/gemini-mcp-tool-results.md)
+  before changing MCP settings or attributing the failure to model behavior.

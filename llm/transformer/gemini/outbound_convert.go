@@ -467,13 +467,25 @@ func convertLLMToolResultToGeminiContent(msg *llm.Message, contents []*Content) 
 		Role: "user", // Function responses come from user role in Gemini
 	}
 
+	resultText := lo.FromPtr(msg.Content.Content)
+	if len(msg.Content.MultipleContent) > 0 {
+		// Responses MCP results can contain separate metadata and output text blocks.
+		textParts := lo.FilterMap(msg.Content.MultipleContent, func(part llm.MessageContentPart, _ int) (string, bool) {
+			if part.Type != "text" || part.Text == nil {
+				return "", false
+			}
+			return *part.Text, true
+		})
+		resultText = strings.Join(textParts, "\n")
+	}
+
 	var responseData map[string]any
-	if msg.Content.Content != nil {
-		_ = json.Unmarshal([]byte(*msg.Content.Content), &responseData)
+	if resultText != "" {
+		_ = json.Unmarshal([]byte(resultText), &responseData)
 	}
 
 	if responseData == nil {
-		responseData = map[string]any{"result": lo.FromPtrOr(msg.Content.Content, "")}
+		responseData = map[string]any{"result": resultText}
 	}
 
 	toolCallID := lo.FromPtr(msg.ToolCallID)
