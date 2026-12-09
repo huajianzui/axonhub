@@ -18,16 +18,18 @@ var supportedAutoReasoningEfforts = map[string]struct{}{
 	"low":    {},
 }
 
-func applyAutoReasoningEffort(systemService *biz.SystemService) pipeline.Middleware {
+func applyAutoReasoningEffort(systemService *biz.SystemService, channelService *biz.ChannelService) pipeline.Middleware {
 	return &autoReasoningEffortMiddleware{
-		systemService: systemService,
+		systemService:  systemService,
+		channelService: channelService,
 	}
 }
 
 type autoReasoningEffortMiddleware struct {
 	pipeline.DummyMiddleware
 
-	systemService *biz.SystemService
+	systemService  *biz.SystemService
+	channelService *biz.ChannelService
 }
 
 func (m *autoReasoningEffortMiddleware) Name() string {
@@ -49,6 +51,13 @@ func (m *autoReasoningEffortMiddleware) OnInboundLlmRequest(ctx context.Context,
 		return llmRequest, nil
 	}
 
+	// Tiered provider ids such as gemini-4-argon-low are real models. Stripping
+	// the suffix would make channel matching look up a name the provider does
+	// not accept.
+	if requestModelAlreadySupported(m.enabledChannels(), llmRequest.Model) {
+		return llmRequest, nil
+	}
+
 	originalModel := llmRequest.Model
 	llmRequest.Model = baseModel
 	llmRequest.ReasoningEffort = reasoningEffort
@@ -60,6 +69,27 @@ func (m *autoReasoningEffortMiddleware) OnInboundLlmRequest(ctx context.Context,
 	)
 
 	return llmRequest, nil
+}
+
+func (m *autoReasoningEffortMiddleware) enabledChannels() []*biz.Channel {
+	if m.channelService == nil {
+		return nil
+	}
+
+	return m.channelService.GetEnabledChannels()
+}
+
+func requestModelAlreadySupported(channels []*biz.Channel, model string) bool {
+	for _, ch := range channels {
+		if ch == nil {
+			continue
+		}
+		if _, ok := ch.GetModelEntries()[model]; ok {
+			return true
+		}
+	}
+
+	return false
 }
 
 func splitAutoReasoningEffortModel(model string) (baseModel string, reasoningEffort string, ok bool) {

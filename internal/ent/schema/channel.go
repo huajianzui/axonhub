@@ -108,6 +108,7 @@ func (Channel) Fields() []ent.Field {
 				"zenmux_video",
 				"commandcode",
 				"commandcode_anthropic",
+				"custom",
 			).
 			Annotations(
 				entgql.OrderField("TYPE"),

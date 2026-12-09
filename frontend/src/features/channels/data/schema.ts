@@ -142,6 +142,7 @@ export const channelTypeSchema = z.enum([
   'zenmux_video',
   'commandcode',
   'commandcode_anthropic',
+  'custom',
 ]);
 export type ChannelType = z.infer<typeof channelTypeSchema>;
 

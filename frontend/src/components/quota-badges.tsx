@@ -36,7 +36,7 @@ import {
 import { useGeneralSettings, useQuotaRoutingSettings, type QuotaRoutingMode } from '@/features/system/data/system';
 import type { ChannelQuotaRoutingMode } from '@/features/channels/data/schema';
 import { capitalizeZenmuxTier, getZenmuxMonthlyQuotaUSD, getZenmuxUsagePercentage } from '@/features/system/data/zenmux-quota-display';
-import { selectAntigravityDisplayLimits } from '@/features/system/data/antigravity-quota-display';
+import { antigravityQuotaCaption, selectAntigravityDisplayLimits } from '@/features/system/data/antigravity-quota-display';
 
 const syntheticWeeklyRegenTickPct = 0.02;
 
@@ -1015,15 +1015,12 @@ function QuotaRow({ channel, effectiveMode }: { channel: ProviderQuotaChannel; e
               );
             }
 
-            // Only the Gemini pool is drawn: that is the capacity this channel is
-            // actually used for. The backend still keeps the Claude/GPT pool on the
-            // channel, so the percentage badge and quota alerts below keep tracking
-            // it even though no bar is rendered for it.
             const shownLimits = selectAntigravityDisplayLimits(limits);
 
             return shownLimits.map((limit) => {
               const labelKey = limit.window ? WINDOW_LABEL_KEYS[limit.window] : undefined;
-              const label = labelKey ? t(labelKey) : limit.window || t('quota.label.token_usage');
+              const windowLabel = labelKey ? t(labelKey) : limit.window || t('quota.label.token_usage');
+              const label = antigravityQuotaCaption(limit.group, windowLabel);
               const usedPercent = limit.status === 'exhausted' ? 100 : limit.usageRatio * 100;
               const durationPercent = getLimitDurationPercent(limit);
 
@@ -1040,7 +1037,7 @@ function QuotaRow({ channel, effectiveMode }: { channel: ProviderQuotaChannel; e
                     durationPercent={durationPercent}
                     tooltip={
                       <div className='space-y-0.5'>
-                        <div className='font-medium'>{limit.group ? `${limit.group} · ${label}` : label}</div>
+                        <div className='font-medium'>{label}</div>
                         <div>{t('quota.label.percent_used', { percent: Math.round(usedPercent) })}</div>
                         {durationPercent !== undefined && (
                           <div>

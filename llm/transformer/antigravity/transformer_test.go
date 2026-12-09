@@ -194,6 +194,86 @@ func TestTransformRequest_Antigravity(t *testing.T) {
 		require.NotNil(t, innerReq.SystemInstruction)
 		require.Greater(t, len(innerReq.SystemInstruction.Parts), 0)
 		assert.Contains(t, innerReq.SystemInstruction.Parts[0].Text, "CRITICAL: DO NOT guess tool parameters")
+		assert.False(t, innerReq.ToolConfig.IncludeServerSideToolInvocations)
+	})
+
+	t.Run("drops built-in tools when function declarations are present", func(t *testing.T) {
+		req := &llm.Request{
+			Model: "gemini-4-argon-low",
+			Messages: []llm.Message{
+				{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Search and call a tool")}},
+			},
+			Tools: []llm.Tool{
+				{
+					Type: "function",
+					Function: llm.Function{
+						Name:       "createLayer",
+						Parameters: json.RawMessage(`{"type":"object","properties":{"createLayer":{"type":"boolean"}}}`),
+					},
+				},
+				{
+					Type:   llm.ToolTypeGoogleSearch,
+					Google: &llm.GoogleTools{Search: &llm.GoogleSearch{}},
+				},
+			},
+		}
+
+		httpReq, err := transformer.TransformRequest(context.Background(), req)
+		require.NoError(t, err)
+
+		var envelope AntigravityEnvelope
+
+		err = json.Unmarshal(httpReq.Body, &envelope)
+		require.NoError(t, err)
+
+		innerBytes, err := json.Marshal(envelope.Request)
+		require.NoError(t, err)
+
+		var innerReq gemini.GenerateContentRequest
+
+		err = json.Unmarshal(innerBytes, &innerReq)
+		require.NoError(t, err)
+
+		require.Len(t, innerReq.Tools, 1)
+		require.NotEmpty(t, innerReq.Tools[0].FunctionDeclarations)
+		assert.Nil(t, innerReq.Tools[0].GoogleSearch)
+		assert.NotContains(t, string(innerBytes), "googleSearch")
+		require.NotNil(t, innerReq.ToolConfig)
+		assert.False(t, innerReq.ToolConfig.IncludeServerSideToolInvocations)
+	})
+
+	t.Run("keeps google search without function declarations", func(t *testing.T) {
+		req := &llm.Request{
+			Model: "gemini-4-argon-low",
+			Messages: []llm.Message{
+				{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Search")}},
+			},
+			Tools: []llm.Tool{
+				{
+					Type:   llm.ToolTypeGoogleSearch,
+					Google: &llm.GoogleTools{Search: &llm.GoogleSearch{}},
+				},
+			},
+		}
+
+		httpReq, err := transformer.TransformRequest(context.Background(), req)
+		require.NoError(t, err)
+
+		var envelope AntigravityEnvelope
+
+		err = json.Unmarshal(httpReq.Body, &envelope)
+		require.NoError(t, err)
+
+		innerBytes, err := json.Marshal(envelope.Request)
+		require.NoError(t, err)
+
+		var innerReq gemini.GenerateContentRequest
+
+		err = json.Unmarshal(innerBytes, &innerReq)
+		require.NoError(t, err)
+
+		require.Len(t, innerReq.Tools, 1)
+		assert.NotNil(t, innerReq.Tools[0].GoogleSearch)
 	})
 
 	t.Run("strip thinking for Claude", func(t *testing.T) {
@@ -453,4 +533,44 @@ func TestOAuthOnlyHeaders(t *testing.T) {
 	assert.Equal(t, GetUserAgent(), httpReq.Headers.Get("User-Agent"))
 	assert.Equal(t, ApiClient, httpReq.Headers.Get("X-Goog-Api-Client"))
 	assert.Equal(t, ClientMetadata, httpReq.Headers.Get("Client-Metadata"))
+}
+
+func TestStripSchemaPlaceholderArgs(t *testing.T) {
+	input := []byte(`{
+		"candidates": [{
+			"content": {
+				"parts": [{
+					"functionCall": {
+						"name": "read_file",
+						"args": {
+							"path": "a.txt",
+							"_placeholder": true,
+							"options": {"_placeholder": true, "flag": 1}
+						}
+					}
+				}, {
+					"functionResponse": {
+						"name": "read_file",
+						"response": {"_placeholder": "keep"}
+					}
+				}]
+			}
+		}]
+	}`)
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(stripSchemaPlaceholderArgs(input), &got))
+
+	parts := got["candidates"].([]any)[0].(map[string]any)["content"].(map[string]any)["parts"].([]any)
+	args := parts[0].(map[string]any)["functionCall"].(map[string]any)["args"].(map[string]any)
+	assert.Equal(t, "a.txt", args["path"])
+	_, hasPlaceholder := args["_placeholder"]
+	assert.False(t, hasPlaceholder)
+	options := args["options"].(map[string]any)
+	assert.Equal(t, float64(1), options["flag"])
+	_, hasNested := options["_placeholder"]
+	assert.False(t, hasNested)
+
+	response := parts[1].(map[string]any)["functionResponse"].(map[string]any)["response"].(map[string]any)
+	assert.Equal(t, "keep", response["_placeholder"])
 }

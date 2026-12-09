@@ -1637,6 +1637,7 @@ enum ChannelType @goModel(model: "github.com/looplj/axonhub/internal/ent/channel
   zenmux_video
   commandcode
   commandcode_anthropic
+  custom
 }
 """
 ChannelWhereInput is used for filtering Channel objects.

@@ -402,3 +402,33 @@ func TestRequest_EmbeddedOpenAIRequest(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, "enabled", thinking["type"])
 }
+
+func TestOutboundTransformer_TransformRequest_DeveloperRoleBecomesSystem(t *testing.T) {
+	transformer, err := NewOutboundTransformerWithConfig(&Config{
+		BaseURL:        "https://api.deepseek.com/v1",
+		APIKeyProvider: auth.NewStaticKeyProvider("test-api-key"),
+	})
+	require.NoError(t, err)
+
+	httpReq, err := transformer.TransformRequest(context.Background(), &llm.Request{
+		Model: "deepseek-flash",
+		Messages: []llm.Message{
+			{Role: "developer", Content: llm.MessageContent{Content: lo.ToPtr("Follow the tool rules.")}},
+			{Role: "user", Content: llm.MessageContent{Content: lo.ToPtr("Hello")}},
+		},
+	})
+	require.NoError(t, err)
+
+	var parsed struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(httpReq.Body, &parsed))
+	require.Len(t, parsed.Messages, 2)
+	assert.Equal(t, "system", parsed.Messages[0].Role)
+	assert.Equal(t, "Follow the tool rules.", parsed.Messages[0].Content)
+	assert.Equal(t, "user", parsed.Messages[1].Role)
+	assert.NotContains(t, string(httpReq.Body), `"developer"`)
+}

@@ -1,6 +1,7 @@
 package provider_quota
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -102,6 +103,52 @@ func TestParseAntigravityQuotaSummary_KeepsBothFamilies(t *testing.T) {
 	require.InDelta(t, 0, got[key{"Claude/GPT", QuotaWindow5h}], 1e-9)
 }
 
+// Gemini 4 Argon is a third pool with its own weekly window. It must not be
+// folded into the Gemini weekly window, and Claude 5.5 draws from the shared
+// Claude/GPT pool, which stays visible beside it.
+func TestParseAntigravityQuotaSummary_KeepsArgonSeparate(t *testing.T) {
+	body := `{
+	  "groups": [
+	    {"displayName":"Gemini Models","buckets":[
+	      {"bucketId":"gemini-weekly","window":"weekly","remainingFraction":1,"resetTime":"2026-10-27T03:16:46Z"},
+	      {"bucketId":"gemini-5h","window":"5h","remainingFraction":1,"resetTime":"2026-10-20T08:16:46Z"}
+	    ]},
+	    {"displayName":"Claude and GPT models","buckets":[
+	      {"bucketId":"3p-weekly","window":"weekly","remainingFraction":0.9997464,"resetTime":"2026-10-27T03:36:12Z"},
+	      {"bucketId":"3p-5h","window":"5h","remainingFraction":0.9994928,"resetTime":"2026-10-20T08:36:12Z"}
+	    ]},
+	    {"displayName":"Gemini 4 Argon","buckets":[
+	      {"bucketId":"gemini-argon-wtu-weekly","displayName":"Gemini 4 Argon Weekly Limit","window":"weekly","remainingFraction":0.89908546,"resetTime":"2026-10-26T08:08:03Z"}
+	    ]}
+	  ]
+	}`
+
+	quota := parseSummaryForTest(t, body)
+
+	require.Len(t, quota.Limits, 5)
+
+	type key struct {
+		group  string
+		window string
+	}
+
+	got := make(map[key]float64, 5)
+	for _, limit := range quota.Limits {
+		got[key{limit.Group, limit.Window}] = limit.UsageRatio
+	}
+
+	require.InDelta(t, 0, got[key{"Gemini", QuotaWindow7d}], 1e-9)
+	require.InDelta(t, 1-0.89908546, got[key{"Gemini 4 Argon", QuotaWindow7d}], 1e-6)
+	require.InDelta(t, 1-0.9994928, got[key{"Claude/GPT", QuotaWindow5h}], 1e-6)
+	require.Equal(t, []string{"Gemini", "Gemini", "Gemini 4 Argon", "Claude/GPT", "Claude/GPT"}, []string{
+		quota.Limits[0].Group,
+		quota.Limits[1].Group,
+		quota.Limits[2].Group,
+		quota.Limits[3].Group,
+		quota.Limits[4].Group,
+	})
+}
+
 func TestParseAntigravityQuotaSummary_WindowsAreNormalized(t *testing.T) {
 	quota := parseSummaryForTest(t, antigravitySummaryBody)
 
@@ -132,11 +179,15 @@ func TestParseAntigravityQuotaSummary_StatusFollowsWorstWindow(t *testing.T) {
 }
 
 func TestParseAntigravityQuotaSummary_ResetTimeIsParsed(t *testing.T) {
-	quota := parseSummaryForTest(t, antigravitySummaryBody)
+	resetAt := time.Now().UTC().Add(7 * 24 * time.Hour).Truncate(time.Second)
+	body := fmt.Sprintf(`{"groups":[{"displayName":"Gemini Models","buckets":[
+	  {"bucketId":"gemini-5h","window":"5h","remainingFraction":1,"resetTime":"%s"}]}]}`,
+		resetAt.Format(time.RFC3339))
+
+	quota := parseSummaryForTest(t, body)
 
 	require.NotNil(t, quota.NextResetAt)
-	require.True(t, quota.NextResetAt.Before(time.Now().Add(30*24*time.Hour)),
-		"the nearest reset is in the near future, not a zero time")
+	require.True(t, quota.NextResetAt.Equal(resetAt))
 }
 
 func TestParseAntigravityQuotaSummary_RejectsEmptySummary(t *testing.T) {

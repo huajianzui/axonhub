@@ -882,6 +882,9 @@ export function ChannelsActionDialog({ currentRow, duplicateFromRow, open, onOpe
         return websocketBaseURL;
       }
     }
+    if (currentType === 'custom') {
+      return 'https://api.example.com/v1';
+    }
     const defaultURL = getDefaultBaseURL(currentType);
     if (defaultURL) {
       return defaultURL;
@@ -974,7 +977,9 @@ export function ChannelsActionDialog({ currentRow, duplicateFromRow, open, onOpe
         if (!isEdit) {
           if (!isDuplicate) {
             const baseURL = getDefaultBaseURL(newChannelType);
-            if (baseURL) {
+            if (newChannelType === 'custom') {
+              form.setValue('baseURL', '', { shouldDirty: true });
+            } else if (baseURL) {
               form.resetField('baseURL', { defaultValue: baseURL });
             }
           }
@@ -2476,7 +2481,9 @@ export function ChannelsActionDialog({ currentRow, duplicateFromRow, open, onOpe
                         render={({ field, fieldState }) => (
                           <FormItem className='grid grid-cols-1 items-start gap-x-6 gap-y-2 md:grid-cols-8'>
                             <FormLabel className='pt-2 font-medium md:col-span-2 md:text-right'>
-                              {t('channels.dialogs.fields.baseURL.label')}
+                              {activeChannelType === 'custom'
+                                ? t('channels.dialogs.fields.baseURL.customLabel')
+                                : t('channels.dialogs.fields.baseURL.label')}
                             </FormLabel>
                             <div className='space-y-1 md:col-span-6'>
                               <Input
@@ -2493,6 +2500,9 @@ export function ChannelsActionDialog({ currentRow, duplicateFromRow, open, onOpe
                                 }
                                 {...field}
                               />
+                              {activeChannelType === 'custom' && (
+                                <p className='text-muted-foreground text-xs'>{t('channels.dialogs.fields.baseURL.customHint')}</p>
+                              )}
                               <FormMessage />
                             </div>
                           </FormItem>

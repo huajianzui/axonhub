@@ -34,8 +34,14 @@ import (
 //	  { displayName: "Claude and GPT models", buckets: [ ... ] } ]
 //
 // Both families publish the same two windows, so the group name is what keeps
-// them apart once normalized.
-const antigravityQuotaSummaryURL = antigravity.EndpointProd + "/v1internal:retrieveUserQuotaSummary"
+// them apart once normalized. The daily host also publishes a separate
+// "Gemini 4 Argon" weekly bucket that production omits. Inference starts on
+// daily, and that is the host the Antigravity app reads, so the console does too.
+const antigravityQuotaSummaryURL = antigravity.EndpointDaily + "/v1internal:retrieveUserQuotaSummary"
+
+// antigravityQuotaSummaryFallbackURL is used only when the daily host cannot be
+// reached. It does not include the Argon bucket.
+const antigravityQuotaSummaryFallbackURL = antigravity.EndpointProd + "/v1internal:retrieveUserQuotaSummary"
 
 // antigravityQuotaSummary mirrors retrieveUserQuotaSummary. Only the fields used
 // for display are read.
@@ -68,9 +74,29 @@ func (c *AntigravityQuotaChecker) fetchAntigravityQuotaSummary(
 		body["project"] = projectID
 	}
 
+	summary, err := c.fetchAntigravityQuotaSummaryAt(ctx, httpClient, accessToken, body, antigravityQuotaSummaryURL)
+	if err == nil || errors.Is(err, ErrInvalidCredentials) {
+		return summary, err
+	}
+
+	fallback, fallbackErr := c.fetchAntigravityQuotaSummaryAt(ctx, httpClient, accessToken, body, antigravityQuotaSummaryFallbackURL)
+	if fallbackErr != nil {
+		return nil, err
+	}
+
+	return fallback, nil
+}
+
+func (c *AntigravityQuotaChecker) fetchAntigravityQuotaSummaryAt(
+	ctx context.Context,
+	httpClient *httpclient.HttpClient,
+	accessToken string,
+	body map[string]any,
+	summaryURL string,
+) (*antigravityQuotaSummary, error) {
 	request := httpclient.NewRequestBuilder().
 		WithMethod(http.MethodPost).
-		WithURL(antigravityQuotaSummaryURL).
+		WithURL(summaryURL).
 		WithBearerToken(accessToken).
 		WithHeader("Content-Type", "application/json").
 		WithHeader("User-Agent", antigravity.GetUserAgent()).
@@ -212,9 +238,15 @@ func parseAntigravityQuotaSummary(summary *antigravityQuotaSummary) (QuotaData, 
 		return QuotaData{}, fmt.Errorf("Antigravity quota summary has no usable buckets")
 	}
 
-	// Stable presentation: family first, then shortest window.
+	// Stable presentation: the pools the app shows, then shortest window.
 	sort.SliceStable(limits, func(i, j int) bool {
 		if limits[i].Group != limits[j].Group {
+			left := antigravityQuotaGroupRank(limits[i].Group)
+			right := antigravityQuotaGroupRank(limits[j].Group)
+			if left != right {
+				return left < right
+			}
+
 			return limits[i].Group < limits[j].Group
 		}
 
@@ -240,6 +272,10 @@ func antigravityQuotaGroupLabel(displayName string) string {
 	normalized := strings.ToLower(strings.TrimSpace(displayName))
 
 	switch {
+	case strings.Contains(normalized, "argon"):
+		// Argon is a Gemini model with its own weekly bucket. Folding it into
+		// "Gemini" would drop that bucket, because both are weekly windows.
+		return strings.TrimSpace(displayName)
 	case strings.Contains(normalized, "gemini"):
 		return "Gemini"
 	case strings.Contains(normalized, "claude") || strings.Contains(normalized, "gpt"):
@@ -248,6 +284,19 @@ func antigravityQuotaGroupLabel(displayName string) string {
 		return "Antigravity"
 	default:
 		return strings.TrimSpace(displayName)
+	}
+}
+
+func antigravityQuotaGroupRank(group string) int {
+	switch group {
+	case "Gemini":
+		return 0
+	case "Gemini 4 Argon":
+		return 1
+	case "Claude/GPT":
+		return 2
+	default:
+		return 3
 	}
 }
 

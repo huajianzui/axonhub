@@ -331,8 +331,17 @@ func (t *Transformer) patchGeminiRequest(ctx context.Context, req *gemini.Genera
 
 	// Sanitize tool schemas and convert to Antigravity format
 	hasTools := false
+	hasServerSideTool := false
 
 	for _, tool := range req.Tools {
+		if tool == nil {
+			continue
+		}
+
+		if tool.GoogleSearch != nil || tool.CodeExecution != nil || tool.UrlContext != nil {
+			hasServerSideTool = true
+		}
+
 		for _, fd := range tool.FunctionDeclarations {
 			hasTools = true
 
@@ -380,6 +389,14 @@ func (t *Transformer) patchGeminiRequest(ctx context.Context, req *gemini.Genera
 		}
 
 		req.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"
+
+		// v1internal reads the mix of function declarations and built-in tools,
+		// then ignores includeServerSideToolInvocations and rejects the call.
+		// Keep the function declarations and drop the built-in tools.
+		if hasServerSideTool {
+			req.Tools = dropServerSideTools(req.Tools)
+			slog.WarnContext(ctx, "dropped Antigravity built-in tools because v1internal rejects them alongside function declarations")
+		}
 
 		// C. Tool Hardening Instruction
 		hardeningMsg := "CRITICAL: DO NOT guess tool parameters. ONLY use the exact parameter structure defined in the tool schema. Parameter names are EXACT."
@@ -458,6 +475,26 @@ func (t *Transformer) patchGeminiRequest(ctx context.Context, req *gemini.Genera
 	return nil
 }
 
+func dropServerSideTools(tools []*gemini.Tool) []*gemini.Tool {
+	kept := make([]*gemini.Tool, 0, len(tools))
+	for _, tool := range tools {
+		if tool == nil {
+			continue
+		}
+
+		tool.GoogleSearch = nil
+		tool.CodeExecution = nil
+		tool.UrlContext = nil
+		if len(tool.FunctionDeclarations) == 0 {
+			continue
+		}
+
+		kept = append(kept, tool)
+	}
+
+	return kept
+}
+
 func (t *Transformer) buildURL(llmReq *llm.Request) string {
 	action := "generateContent"
 	if llmReq.Stream != nil && *llmReq.Stream {
@@ -495,7 +532,7 @@ func (t *Transformer) TransformResponse(ctx context.Context, httpResp *httpclien
 	fakeResp := &httpclient.Response{
 		StatusCode: httpResp.StatusCode,
 		Headers:    httpResp.Headers,
-		Body:       envelope.Response,
+		Body:       stripSchemaPlaceholderArgs(envelope.Response),
 	}
 
 	// Use Gemini transformer to convert response
@@ -557,7 +594,7 @@ func (t *Transformer) AggregateStreamChunks(ctx context.Context, req *httpclient
 			Response json.RawMessage `json:"response"`
 		}
 		if err := json.Unmarshal(chunk.Data, &wrapper); err == nil && len(wrapper.Response) > 0 {
-			unwrappedChunks[i].Data = wrapper.Response
+			unwrappedChunks[i].Data = stripSchemaPlaceholderArgs(wrapper.Response)
 		}
 	}
 
@@ -587,7 +624,7 @@ func (t *Transformer) TransformStream(ctx context.Context, req *httpclient.Reque
 		if err := json.Unmarshal(event.Data, &wrapper); err == nil && len(wrapper.Response) > 0 {
 			// Create a copy of the event to avoid mutating the original stream (though safe here)
 			newEvent := *event
-			newEvent.Data = wrapper.Response
+			newEvent.Data = stripSchemaPlaceholderArgs(wrapper.Response)
 
 			return &newEvent
 		}
@@ -602,4 +639,78 @@ func (t *Transformer) TransformStream(ctx context.Context, req *httpclient.Reque
 // It wraps the standard executor with Antigravity-specific endpoint fallback logic.
 func (t *Transformer) CustomizeExecutor(executor pipeline.Executor) pipeline.Executor {
 	return NewExecutor(executor)
+}
+
+// stripSchemaPlaceholderArgs removes the empty-schema placeholder from function
+// call arguments before they are returned to the client. The field exists only
+// so Gemini accepts an otherwise empty object schema; tools reject it as an
+// unexpected argument.
+func stripSchemaPlaceholderArgs(data []byte) []byte {
+	var payload any
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return data
+	}
+	if !stripPlaceholderValue(payload) {
+		return data
+	}
+
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return data
+	}
+
+	return out
+}
+
+func stripPlaceholderValue(value any) bool {
+	changed := false
+	switch typed := value.(type) {
+	case map[string]any:
+		if call, ok := typed["functionCall"].(map[string]any); ok {
+			if args, ok := call["args"].(map[string]any); ok && deletePlaceholderKeys(args) {
+				changed = true
+			}
+		}
+		for key, child := range typed {
+			if key == "functionCall" {
+				continue
+			}
+			if stripPlaceholderValue(child) {
+				changed = true
+			}
+		}
+	case []any:
+		for _, child := range typed {
+			if stripPlaceholderValue(child) {
+				changed = true
+			}
+		}
+	}
+
+	return changed
+}
+
+func deletePlaceholderKeys(args map[string]any) bool {
+	changed := false
+	if _, ok := args[emptySchemaPlaceholderName]; ok {
+		delete(args, emptySchemaPlaceholderName)
+		changed = true
+	}
+	for _, child := range args {
+		switch nested := child.(type) {
+		case map[string]any:
+			if deletePlaceholderKeys(nested) {
+				changed = true
+			}
+		case []any:
+			for _, item := range nested {
+				itemMap, ok := item.(map[string]any)
+				if ok && deletePlaceholderKeys(itemMap) {
+					changed = true
+				}
+			}
+		}
+	}
+
+	return changed
 }

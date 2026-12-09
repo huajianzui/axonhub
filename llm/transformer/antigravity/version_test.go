@@ -45,15 +45,15 @@ func TestFetchVersion_AutoUpdaterSuccess(t *testing.T) {
 	resetVersionState(t)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "1.99.0")
+		fmt.Fprint(w, "2.24.0")
 	}))
 	defer srv.Close()
 
 	f := newFetcher(srv, nil)
 	f.init(context.Background())
 
-	assert.Equal(t, "1.99.0", GetVersion())
-	assert.Equal(t, "antigravity/1.99.0 windows/amd64", GetUserAgent())
+	assert.Equal(t, "2.24.0", GetVersion())
+	assert.Equal(t, "antigravity/hub/2.24.0 windows/amd64", GetUserAgent())
 }
 
 // TestFetchVersion_ChangelogFallback verifies the changelog scrape path is used
@@ -67,14 +67,29 @@ func TestFetchVersion_ChangelogFallback(t *testing.T) {
 	defer vSrv.Close()
 
 	cSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `<html>...Antigravity 1.21.0 released...</html>`)
+		fmt.Fprint(w, `<html>...Antigravity 2.25.0 released...</html>`)
 	}))
 	defer cSrv.Close()
 
 	f := newFetcher(vSrv, cSrv)
 	f.init(context.Background())
 
-	assert.Equal(t, "1.21.0", GetVersion())
+	assert.Equal(t, "2.25.0", GetVersion())
+}
+
+func TestFetchVersion_IgnoresOlderUpdaterVersion(t *testing.T) {
+	resetVersionState(t)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "Auto updater is running. Fixed Version: 2.0.6")
+	}))
+	defer srv.Close()
+
+	f := newFetcher(srv, nil)
+	f.init(context.Background())
+
+	assert.Equal(t, UserAgentVersionFallback, GetVersion())
+	assert.Equal(t, "antigravity/hub/"+UserAgentVersionFallback+" windows/amd64", GetUserAgent())
 }
 
 // TestFetchVersion_HardcodedFallback verifies the hardcoded fallback is used when
@@ -109,14 +124,14 @@ func TestFetchVersion_NoSemverInResponse(t *testing.T) {
 	defer vSrv.Close()
 
 	cSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "release: 2.0.1")
+		fmt.Fprint(w, "release: 2.30.1")
 	}))
 	defer cSrv.Close()
 
 	f := newFetcher(vSrv, cSrv)
 	f.init(context.Background())
 
-	assert.Equal(t, "2.0.1", GetVersion())
+	assert.Equal(t, "2.30.1", GetVersion())
 }
 
 // TestInitVersion_OnceGuard verifies that InitVersion only initializes once even
@@ -129,7 +144,7 @@ func TestInitVersion_OnceGuard(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
 
-		fmt.Fprint(w, "1.50.0")
+		fmt.Fprint(w, "2.50.0")
 	}))
 	defer srv.Close()
 
@@ -148,7 +163,7 @@ func TestInitVersion_OnceGuard(t *testing.T) {
 
 	wg.Wait()
 
-	assert.Equal(t, "1.50.0", GetVersion())
+	assert.Equal(t, "2.50.0", GetVersion())
 	// auto-updater should have been contacted exactly once
 	require.Equal(t, 1, callCount, "version endpoint should only be called once")
 }

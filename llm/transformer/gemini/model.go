@@ -215,6 +215,12 @@ type UrlContext struct{}
 type ToolConfig struct {
 	// FunctionCallingConfig is the function calling config.
 	FunctionCallingConfig *FunctionCallingConfig `json:"functionCallingConfig,omitempty"`
+
+	// IncludeServerSideToolInvocations lets a request mix function declarations
+	// with server-side tools such as Google Search. The upstream proto field is
+	// tool_config.include_server_side_tool_invocations; without it that mix is
+	// rejected before the model runs.
+	IncludeServerSideToolInvocations bool `json:"includeServerSideToolInvocations,omitempty"`
 }
 
 // FunctionCallingConfig is the function calling config.

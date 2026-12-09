@@ -165,12 +165,12 @@ func TestAutoReasoningEffortMiddleware_OnInboundLlmRequest(t *testing.T) {
 			defer client.Close()
 
 			ctx = ent.NewContext(ctx, client)
-			_, _, systemService, _ := setupTestServices(t, client)
+			channelService, _, systemService, _ := setupTestServices(t, client)
 
 			err := systemService.SetModelSettings(ctx, tt.settings)
 			require.NoError(t, err)
 
-			middleware := applyAutoReasoningEffort(systemService)
+			middleware := applyAutoReasoningEffort(systemService, channelService)
 			result, err := middleware.OnInboundLlmRequest(ctx, tt.request)
 			require.NoError(t, err)
 			require.NotNil(t, result)
@@ -178,4 +178,47 @@ func TestAutoReasoningEffortMiddleware_OnInboundLlmRequest(t *testing.T) {
 			assert.Equal(t, tt.wantEffort, result.ReasoningEffort)
 		})
 	}
+}
+
+func TestAutoReasoningEffortKeepsSupportedChannelModel(t *testing.T) {
+	ctx := authz.WithTestBypass(context.Background())
+
+	client := enttest.NewEntClient(t, "sqlite3", "file:ent?mode=memory&_fk=0")
+	defer client.Close()
+
+	ctx = ent.NewContext(ctx, client)
+	channelService, _, systemService, _ := setupTestServices(t, client)
+
+	err := systemService.SetModelSettings(ctx, biz.SystemModelSettings{
+		AutoReasoningEffort: true,
+	})
+	require.NoError(t, err)
+
+	channelService.SetEnabledChannelsForTest([]*biz.Channel{
+		{
+			Channel: &ent.Channel{
+				ID: 2,
+				SupportedModels: []string{
+					"gemini-4-argon-low",
+					"gemini-4-argon-medium",
+					"gemini-4-argon-high",
+					"gpt-5.4",
+				},
+			},
+		},
+	})
+
+	middleware := applyAutoReasoningEffort(systemService, channelService)
+
+	kept, err := middleware.OnInboundLlmRequest(ctx, &llm.Request{Model: "gemini-4-argon-low"})
+	require.NoError(t, err)
+	require.NotNil(t, kept)
+	assert.Equal(t, "gemini-4-argon-low", kept.Model)
+	assert.Empty(t, kept.ReasoningEffort)
+
+	stripped, err := middleware.OnInboundLlmRequest(ctx, &llm.Request{Model: "gpt-5.4-xhigh"})
+	require.NoError(t, err)
+	require.NotNil(t, stripped)
+	assert.Equal(t, "gpt-5.4", stripped.Model)
+	assert.Equal(t, "xhigh", stripped.ReasoningEffort)
 }

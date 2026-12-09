@@ -48,7 +48,7 @@ import { useTestChannel, useUpdateChannel } from '../data/channels';
 import { CHANNEL_CONFIGS, getProvider } from '../data/config_channels';
 import { Channel } from '../data/schema';
 import { parseQuotaLimits } from '../../system/data/quotas';
-import { selectAntigravityDisplayLimits } from '../../system/data/antigravity-quota-display';
+import { antigravityQuotaCaption, selectAntigravityDisplayLimits } from '../../system/data/antigravity-quota-display';
 import type { QuotaRoutingMode } from '../../system/data/system';
 import { getChannelQuotaRoutingIndicator } from '../utils/quota-routing-status';
 import { ChannelHealthCell } from './channel-health-cell';
@@ -81,9 +81,6 @@ function getQuotaLimits(channel: Channel) {
   const limits = parseQuotaLimits(channel.providerQuotaStatus.quotaData);
   if (limits.length === 0) return limits;
 
-  // Antigravity publishes one set of windows per capacity pool and only the
-  // Gemini pool is displayed. The filter lives here rather than in the cell
-  // because the cell must stay provider-neutral.
   return channel.type === 'antigravity' ? selectAntigravityDisplayLimits(limits) : limits;
 }
 
@@ -514,10 +511,13 @@ const QuotaCell = memo(({ row }: { row: Row<Channel> }) => {
       {visibleLimits.map((limit, index) => {
         const usageRatio = limit.usageRatio;
         const remaining = Math.round(Math.max(0, Math.min(100, 100 - usageRatio * 100)));
-        const label = quotaWindowLabel(limit.window, t) || t('quota.label.quota');
+        const label =
+          antigravityQuotaCaption(limit.group, quotaWindowLabel(limit.window, t)) || t('quota.label.quota');
         return (
           <div key={`${label}-${index}`} className='flex min-w-0 items-center gap-1'>
-            <span className='text-muted-foreground w-20 shrink-0 truncate text-left'>{label}</span>
+            <span className='text-muted-foreground w-36 shrink-0 truncate text-left' title={label}>
+              {label}
+            </span>
             <div className='bg-muted h-1.5 min-w-0 flex-1 overflow-hidden rounded-full'>
               <div
                 className={`h-full ${remaining <= 20 ? 'bg-red-500' : remaining <= 50 ? 'bg-yellow-500' : 'bg-green-500'}`}
@@ -554,7 +554,7 @@ const QuotaCell = memo(({ row }: { row: Row<Channel> }) => {
           const remaining = Math.round(Math.max(0, Math.min(100, 100 - usageRatio * 100)));
           return (
             <div key={`${limit.window}-${index}`} className='text-xs'>
-              {quotaWindowLabel(limit.window, t) || t('quota.label.quota')}: {remaining}%
+              {antigravityQuotaCaption(limit.group, quotaWindowLabel(limit.window, t)) || t('quota.label.quota')}: {remaining}%
             </div>
           );
         })}

@@ -70,8 +70,9 @@ var unsupportedKeywords = []string{
 // emptySchemaPlaceholderName is the name of the placeholder field.
 const emptySchemaPlaceholderName = "_placeholder"
 
-// emptySchemaPlaceholderDescription is the description of the placeholder field.
-const emptySchemaPlaceholderDescription = "Placeholder. Always pass true."
+// emptySchemaPlaceholderDescription tells the model this field exists only so
+// an empty object schema stays valid. It must not be sent to the tool.
+const emptySchemaPlaceholderDescription = "Schema placeholder. Omit this field."
 
 // SanitizeJSONSchema cleans a JSON schema for Antigravity API compatibility.
 // It transforms unsupported features into description hints while preserving semantic information.
@@ -100,6 +101,11 @@ func SanitizeJSONSchema(schema map[string]any) map[string]any {
 
 	// Phase 4: Add placeholder for empty object schemas
 	result = addEmptySchemaPlaceholder(result)
+
+	// Gemini's parameters schema types enum elements as strings. A boolean
+	// enum such as [true] is rejected before the model runs. Drop those values
+	// instead of stringifying them, so the argument stays a boolean.
+	result = dropNonStringEnums(result)
 
 	return result
 }
@@ -384,9 +390,15 @@ func flattenAnyOfOneOf(schema map[string]any) map[string]any {
 			mergedEnum := tryMergeEnumFromUnion(options)
 			if mergedEnum != nil {
 				delete(schema, unionKey)
-				schema["type"] = "string"
-
 				schema["enum"] = mergedEnum
+
+				switch {
+				case enumValuesAreStrings(mergedEnum):
+					schema["type"] = "string"
+				case enumValuesAreBools(mergedEnum):
+					schema["type"] = "boolean"
+				}
+
 				if parentDesc != "" {
 					schema["description"] = parentDesc
 				}
@@ -657,7 +669,6 @@ func addEmptySchemaPlaceholder(schema map[string]any) map[string]any {
 					"description": emptySchemaPlaceholderDescription,
 				},
 			}
-			schema["required"] = []any{emptySchemaPlaceholderName}
 		}
 	}
 
@@ -673,6 +684,84 @@ func addEmptySchemaPlaceholder(schema map[string]any) map[string]any {
 }
 
 // Utility functions
+
+// dropNonStringEnums removes enum values Gemini cannot accept.
+//
+// The parameters schema declares enum as a list of strings. Keeping a boolean
+// or number there makes the whole tool list fail validation. The declared type
+// stays as it was, and the allowed values are kept as a description hint.
+func dropNonStringEnums(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+
+	if enumVals, ok := schema["enum"].([]any); ok && len(enumVals) > 0 && !enumValuesAreStrings(enumVals) {
+		if len(enumVals) <= 10 {
+			hint := fmt.Sprintf("Allowed: %s", formatEnumValues(enumVals))
+			existing, _ := schema["description"].(string)
+			if !strings.Contains(existing, hint) {
+				schema = appendDescriptionHint(schema, hint)
+			}
+		}
+
+		delete(schema, "enum")
+
+		if _, hasType := schema["type"]; !hasType && enumValuesAreBools(enumVals) {
+			schema["type"] = "boolean"
+		}
+	}
+
+	for key, value := range schema {
+		if key == "enum" {
+			continue
+		}
+
+		if subSchema, ok := value.(map[string]any); ok {
+			schema[key] = dropNonStringEnums(subSchema)
+		} else if subArray, ok := value.([]any); ok {
+			schema[key] = processArray(subArray, dropNonStringEnums)
+		}
+	}
+
+	return schema
+}
+
+func enumValuesAreStrings(values []any) bool {
+	if len(values) == 0 {
+		return false
+	}
+
+	for _, value := range values {
+		if _, ok := value.(string); !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
+func enumValuesAreBools(values []any) bool {
+	if len(values) == 0 {
+		return false
+	}
+
+	for _, value := range values {
+		if _, ok := value.(bool); !ok {
+			return false
+		}
+	}
+
+	return true
+}
+
+func formatEnumValues(values []any) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = fmt.Sprintf("%v", value)
+	}
+
+	return strings.Join(parts, ", ")
+}
 
 func processArray(arr []any, fn func(map[string]any) map[string]any) []any {
 	newArr := make([]any, len(arr))

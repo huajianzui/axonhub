@@ -365,6 +365,18 @@ func TestPrepareModelsEndpoint(t *testing.T) {
 			expectedURL: "https://api.openai.com/v1/models",
 		},
 		{
+			name:        "custom with /v1 suffix",
+			channelType: channel.TypeCustom,
+			baseURL:     "https://api.river.ai/v1",
+			expectedURL: "https://api.river.ai/v1/models",
+		},
+		{
+			name:        "custom without /v1 suffix",
+			channelType: channel.TypeCustom,
+			baseURL:     "https://api.river.ai",
+			expectedURL: "https://api.river.ai/v1/models",
+		},
+		{
 			name:        "OpenAI with raw URL marker (#)",
 			channelType: channel.TypeOpenai,
 			baseURL:     "https://custom.api.com/custom/path#",

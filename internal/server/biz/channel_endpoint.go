@@ -326,6 +326,7 @@ var defaultEndpointsForChannelType = map[channel.Type][]objects.ChannelEndpoint{
 		{APIFormat: llm.APIFormatOpenAITranslation.String()},
 	},
 	channel.TypeCommandcode:          openAIChatOnlyDefaultEndpoints,
+	channel.TypeCustom:               openAIChatOnlyDefaultEndpoints,
 	channel.TypeCommandcodeAnthropic: {{APIFormat: llm.APIFormatAnthropicMessage.String()}},
 }
 

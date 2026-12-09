@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { Plug } from 'lucide-react';
 import {
   OpenAI,
   Anthropic,
@@ -60,6 +61,12 @@ export interface ProviderConfig {
  * Each provider can support multiple API formats (channel types)
  */
 export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
+  custom: {
+    provider: 'custom',
+    icon: Plug,
+    color: 'bg-slate-100 text-slate-800 border-slate-200',
+    channelTypes: ['custom'],
+  },
   openai: {
     provider: 'openai',
     icon: OpenAI,

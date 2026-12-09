@@ -163,7 +163,7 @@ func TestAutoReasoningEffortRunsBeforeModelAccess(t *testing.T) {
 	defer client.Close()
 
 	ctx = ent.NewContext(ctx, client)
-	_, _, systemService, _ := setupTestServices(t, client)
+	channelService, _, systemService, _ := setupTestServices(t, client)
 
 	err := systemService.SetModelSettings(ctx, biz.SystemModelSettings{
 		AutoReasoningEffort: true,
@@ -193,7 +193,7 @@ func TestAutoReasoningEffortRunsBeforeModelAccess(t *testing.T) {
 		ReasoningEffort: "low",
 	}
 
-	normalized, err := applyAutoReasoningEffort(systemService).OnInboundLlmRequest(ctx, request)
+	normalized, err := applyAutoReasoningEffort(systemService, channelService).OnInboundLlmRequest(ctx, request)
 	require.NoError(t, err)
 	require.NotNil(t, normalized)
 	assert.Equal(t, "gpt-5.4", normalized.Model)

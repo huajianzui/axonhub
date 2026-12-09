@@ -1,4 +1,5 @@
 import type { ComponentType } from 'react';
+import { Plug } from 'lucide-react';
 import {
   OpenAI,
   Anthropic,
@@ -860,6 +861,14 @@ export const CHANNEL_CONFIGS: Record<ChannelType, ChannelConfig> = {
     color: 'bg-cyan-100 text-cyan-800 border-cyan-200',
     icon: CommandCodeIcon,
   },
+  custom: {
+    channelType: 'custom',
+    baseURL: '',
+    defaultModels: [],
+    apiFormat: OPENAI_CHAT_COMPLETIONS,
+    color: 'bg-slate-100 text-slate-800 border-slate-200',
+    icon: Plug,
+  },
 };
 
 /**
@@ -921,7 +930,8 @@ export type Provider =
   | 'evolink'
   | 'groq'
   | 'zenmux'
-  | 'commandcode';
+  | 'commandcode'
+  | 'custom';
 
 /**
  * Map channel type to provider
@@ -999,6 +1009,7 @@ export const CHANNEL_TYPE_TO_PROVIDER: Record<ChannelType, Provider> = {
   zenmux_video: 'zenmux',
   commandcode: 'commandcode',
   commandcode_anthropic: 'commandcode',
+  custom: 'custom',
 };
 
 /**

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSanitizeJSONSchema(t *testing.T) {
@@ -70,10 +71,9 @@ func TestSanitizeJSONSchema(t *testing.T) {
 				"properties": {
 					"_placeholder": {
 						"type": "boolean",
-						"description": "Placeholder. Always pass true."
+						"description": "Schema placeholder. Omit this field."
 					}
-				},
-				"required": ["_placeholder"]
+				}
 			}`,
 		},
 		{
@@ -160,10 +160,9 @@ func TestSanitizeJSONSchema(t *testing.T) {
 				"properties": {
 					"_placeholder": {
 						"type": "boolean",
-						"description": "Placeholder. Always pass true."
+						"description": "Schema placeholder. Omit this field."
 					}
-				},
-				"required": ["_placeholder"]
+				}
 			}`,
 		},
 	}
@@ -199,6 +198,99 @@ func TestSanitizeJSONSchema(t *testing.T) {
 			checkExpected(t, expectedSchema, sanitized)
 		})
 	}
+}
+
+func TestSanitizeJSONSchema_EmptyObjectPlaceholderIsOptional(t *testing.T) {
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"object","properties":{}}`), &schema))
+
+	sanitized := SanitizeJSONSchema(schema)
+	_, hasRequired := sanitized["required"]
+	assert.False(t, hasRequired)
+
+	props := sanitized["properties"].(map[string]any)
+	placeholder := props["_placeholder"].(map[string]any)
+	assert.Equal(t, "boolean", placeholder["type"])
+	assert.Equal(t, emptySchemaPlaceholderDescription, placeholder["description"])
+}
+
+func TestSanitizeJSONSchema_DropsBooleanEnum(t *testing.T) {
+	input := `{
+		"type": "object",
+		"properties": {
+			"allowAsync": { "type": "boolean", "enum": [true] },
+			"unit": { "type": "string", "enum": ["celsius", "fahrenheit"] },
+			"count": { "type": "integer", "enum": [1, 2] }
+		}
+	}`
+
+	var schema map[string]any
+	assert.NoError(t, json.Unmarshal([]byte(input), &schema))
+
+	sanitized := UppercaseSchemaTypes(SanitizeJSONSchema(schema))
+	props := sanitized["properties"].(map[string]any)
+
+	allowAsync := props["allowAsync"].(map[string]any)
+	assert.Equal(t, "BOOLEAN", allowAsync["type"])
+	assert.NotContains(t, allowAsync, "enum")
+	assert.Equal(t, "Allowed: true", allowAsync["description"])
+	assert.NotContains(t, mustJSON(allowAsync), `"true"`)
+
+	unit := props["unit"].(map[string]any)
+	assert.Equal(t, "STRING", unit["type"])
+	assert.Equal(t, []any{"celsius", "fahrenheit"}, unit["enum"])
+
+	count := props["count"].(map[string]any)
+	assert.Equal(t, "INTEGER", count["type"])
+	assert.NotContains(t, count, "enum")
+	assert.Equal(t, "Allowed: 1, 2", count["description"])
+}
+
+func TestSanitizeJSONSchema_BooleanConstStaysBoolean(t *testing.T) {
+	input := `{
+		"type": "object",
+		"properties": {
+			"createLayer": { "type": "boolean", "const": true }
+		}
+	}`
+
+	var schema map[string]any
+	assert.NoError(t, json.Unmarshal([]byte(input), &schema))
+
+	sanitized := UppercaseSchemaTypes(SanitizeJSONSchema(schema))
+	createLayer := sanitized["properties"].(map[string]any)["createLayer"].(map[string]any)
+
+	assert.Equal(t, "BOOLEAN", createLayer["type"])
+	assert.NotContains(t, createLayer, "enum")
+	assert.NotContains(t, createLayer, "const")
+	assert.Equal(t, "Allowed: true", createLayer["description"])
+}
+
+func TestSanitizeJSONSchema_BooleanUnionDoesNotBecomeStringEnum(t *testing.T) {
+	input := `{
+		"anyOf": [
+			{ "type": "boolean", "const": true },
+			{ "type": "boolean", "const": false }
+		]
+	}`
+
+	var schema map[string]any
+	assert.NoError(t, json.Unmarshal([]byte(input), &schema))
+
+	sanitized := UppercaseSchemaTypes(SanitizeJSONSchema(schema))
+
+	assert.Equal(t, "BOOLEAN", sanitized["type"])
+	assert.NotContains(t, sanitized, "enum")
+	assert.Contains(t, sanitized["description"], "Allowed: true, false")
+}
+
+func mustJSON(value any) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+
+	return string(encoded)
 }
 
 func checkExpected(t *testing.T, expected, actual any) {

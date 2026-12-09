@@ -123,11 +123,14 @@ func (t *OutboundTransformer) TransformRequest(
 		dsReq.Request.ReasoningEffort = ""
 	}
 
-	if !thinkingDisabled {
-		for i := range dsReq.Messages {
-			if dsReq.Messages[i].Role == "assistant" && dsReq.Messages[i].ReasoningContent == nil {
-				dsReq.Messages[i].ReasoningContent = lo.ToPtr("")
-			}
+	for i := range dsReq.Messages {
+		// DeepSeek chat completions reject the OpenAI developer role.
+		// Harness sends instructions in that role; they belong in system.
+		if dsReq.Messages[i].Role == "developer" {
+			dsReq.Messages[i].Role = "system"
+		}
+		if !thinkingDisabled && dsReq.Messages[i].Role == "assistant" && dsReq.Messages[i].ReasoningContent == nil {
+			dsReq.Messages[i].ReasoningContent = lo.ToPtr("")
 		}
 	}
 

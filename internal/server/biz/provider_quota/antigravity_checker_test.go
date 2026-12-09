@@ -124,6 +124,49 @@ func TestAntigravityQuotaChecker_FailsWhenTheSummaryIsRefused(t *testing.T) {
 	require.Contains(t, err.Error(), "VALIDATION_REQUIRED")
 }
 
+func TestAntigravityQuotaChecker_FallsBackToProdWhenDailyFails(t *testing.T) {
+	var requested []string
+
+	httpClient := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requested = append(requested, request.URL.String())
+
+		if request.URL.String() == antigravityQuotaSummaryURL {
+			return &http.Response{
+				StatusCode: http.StatusBadGateway,
+				Status:     "502 Bad Gateway",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"daily unavailable"}}`)),
+			}, nil
+		}
+
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body: io.NopCloser(strings.NewReader(`{"groups":[{"displayName":"Gemini Models","buckets":[
+				{"bucketId":"gemini-5h","window":"5h","remainingFraction":0.5}]}]}`)),
+		}, nil
+	})})
+
+	checker := NewAntigravityQuotaChecker(httpClient)
+
+	quota, err := checker.CheckQuota(t.Context(), &ent.Channel{
+		Name: "Antigravity",
+		Type: channel.TypeAntigravity,
+		Credentials: objects.ChannelCredentials{
+			APIKey: "refresh-token|project-id",
+			OAuth: &objects.OAuthCredentials{
+				AccessToken: "access-token",
+				ExpiresAt:   time.Now().Add(time.Hour),
+			},
+		},
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, []string{antigravityQuotaSummaryURL, antigravityQuotaSummaryFallbackURL}, requested)
+	require.Len(t, quota.Limits, 1)
+	require.Equal(t, "Gemini", quota.Limits[0].Group)
+}
+
 func TestAntigravityQuotaChecker_CheckQuotaRefreshesLegacyCredentials(t *testing.T) {
 	httpClient := httpclient.NewHttpClientWithClient(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		body := `{"groups":[{"displayName":"Gemini Models","buckets":[
